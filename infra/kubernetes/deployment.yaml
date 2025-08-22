@@ -1,0 +1,372 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: qualgen-android
+  labels:
+    name: qualgen-android
+    monitoring: enabled
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: android-agent-config
+  namespace: qualgen-android
+data:
+  agent_config.json: |
+    {
+      "agent": {
+        "model": "gpt-4o-mini",
+        "max_episodes": 50,
+        "timeout": 300,
+        "retry_count": 3
+      },
+      "android_world": {
+        "task_timeout": 180,
+        "screenshot_interval": 2,
+        "max_interactions": 100
+      },
+      "observability": {
+        "enable_tracing": true,
+        "enable_metrics": true,
+        "trace_sampling_rate": 0.1
+      }
+    }
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: android-agent-secrets
+  namespace: qualgen-android
+type: Opaque
+stringData:
+  genymotion-api-token: "${GENYMOTION_API_TOKEN}"
+  google-cloud-credentials: "${GOOGLE_APPLICATION_CREDENTIALS_JSON}"
+  openai-api-key: "${OPENAI_API_KEY}"
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: android-automation-agent
+  namespace: qualgen-android
+  labels:
+    app: android-automation-agent
+    version: v1.0.0
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: android-automation-agent
+  template:
+    metadata:
+      labels:
+        app: android-automation-agent
+        version: v1.0.0
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: android-agent-service-account
+      securityContext:
+        fsGroup: 1000
+      containers:
+      - name: android-agent
+        image: qualgen/android-agent:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        - containerPort: 8090
+          name: metrics
+          protocol: TCP
+        - containerPort: 5037
+          name: adb
+          protocol: TCP
+        env:
+        - name: GOOGLE_CLOUD_PROJECT
+          value: "${GOOGLE_CLOUD_PROJECT}"
+        - name: GENYMOTION_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: android-agent-secrets
+              key: genymotion-api-token
+        - name: GENYMOTION_ORGANIZATION
+          value: "${GENYMOTION_ORGANIZATION}"
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: android-agent-secrets
+              key: openai-api-key
+        - name: ENVIRONMENT
+          value: "production"
+        - name: LOG_LEVEL
+          value: "INFO"
+        - name: ENABLE_TRACING
+          value: "true"
+        - name: ENABLE_METRICS
+          value: "true"
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://jaeger-collector:4317"
+        - name: OTEL_SERVICE_NAME
+          value: "android-automation-agent"
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: "service.name=android-automation-agent,service.version=1.0.0,environment=production"
+        - name: PROMETHEUS_ENDPOINT
+          value: "http://prometheus:9090"
+        - name: JAEGER_ENDPOINT
+          value: "http://jaeger-collector:14268/api/traces"
+        resources:
+          requests:
+            memory: "2Gi"
+            cpu: "1"
+          limits:
+            memory: "4Gi"
+            cpu: "2"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 2
+        volumeMounts:
+        - name: config-volume
+          mountPath: /app/config
+          readOnly: true
+        - name: results-volume
+          mountPath: /app/results
+        - name: logs-volume
+          mountPath: /app/logs
+        - name: google-cloud-credentials
+          mountPath: /app/credentials
+          readOnly: true
+      volumes:
+      - name: config-volume
+        configMap:
+          name: android-agent-config
+      - name: results-volume
+        persistentVolumeClaim:
+          claimName: results-pvc
+      - name: logs-volume
+        persistentVolumeClaim:
+          claimName: logs-pvc
+      - name: google-cloud-credentials
+        secret:
+          secretName: android-agent-secrets
+          items:
+          - key: google-cloud-credentials
+            path: credentials.json
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: android-agent-service
+  namespace: qualgen-android
+  labels:
+    app: android-automation-agent
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8090"
+spec:
+  selector:
+    app: android-automation-agent
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+    protocol: TCP
+  - name: metrics
+    port: 8090
+    targetPort: 8090
+    protocol: TCP
+  - name: adb
+    port: 5037
+    targetPort: 5037
+    protocol: TCP
+  type: ClusterIP
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: android-agent-service-account
+  namespace: qualgen-android
+  annotations:
+    iam.gke.io/gcp-service-account: "android-agent@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com"
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: qualgen-android
+  name: android-agent-role
+rules:
+- apiGroups: [""]
+  resources: ["pods", "configmaps", "secrets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: android-agent-rolebinding
+  namespace: qualgen-android
+subjects:
+- kind: ServiceAccount
+  name: android-agent-service-account
+  namespace: qualgen-android
+roleRef:
+  kind: Role
+  name: android-agent-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: results-pvc
+  namespace: qualgen-android
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: ssd
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: logs-pvc
+  namespace: qualgen-android
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: ssd
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: android-agent-hpa
+  namespace: qualgen-android
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: android-automation-agent
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  - type: Pods
+    pods:
+      metric:
+        name: android_tasks_queue_length
+      target:
+        type: AverageValue
+        averageValue: "5"
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 30
+      - type: Pods
+        value: 4
+        periodSeconds: 30
+      selectPolicy: Max
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: android-agent-pdb
+  namespace: qualgen-android
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: android-automation-agent
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: android-agent-network-policy
+  namespace: qualgen-android
+spec:
+  podSelector:
+    matchLabels:
+      app: android-automation-agent
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: monitoring
+    - namespaceSelector:
+        matchLabels:
+          name: ingress-nginx
+    ports:
+    - protocol: TCP
+      port: 8080
+    - protocol: TCP
+      port: 8090
+  egress:
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 443
+    - protocol: TCP
+      port: 80
+    - protocol: TCP
+      port: 4317
+    - protocol: TCP
+      port: 14268 

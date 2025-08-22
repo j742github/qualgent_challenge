@@ -1,0 +1,222 @@
+apiVersion: v1
+kind: ServiceMonitor
+metadata:
+  name: android-agent-servicemonitor
+  namespace: qualgen-android
+  labels:
+    app: android-automation-agent
+spec:
+  selector:
+    matchLabels:
+      app: android-automation-agent
+  endpoints:
+  - port: metrics
+    path: /metrics
+    interval: 30s
+    scrapeTimeout: 10s
+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: android-agent-rules
+  namespace: qualgen-android
+  labels:
+    app: android-automation-agent
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+  - name: android-automation.rules
+    rules:
+    - alert: AndroidAgentHighCPU
+      expr: |
+        (
+          sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="qualgen-android", container="android-agent"}[5m]))
+          / 
+          sum by (pod) (container_spec_cpu_limit{namespace="qualgen-android", container="android-agent"})
+        ) > 0.8
+      for: 5m
+      labels:
+        severity: warning
+        service: android-automation-agent
+      annotations:
+        summary: "Android Agent pod {{ $labels.pod }} has high CPU usage"
+        description: "Pod {{ $labels.pod }} CPU usage is {{ $value | humanizePercentage }}"
+    
+    - alert: AndroidAgentHighMemory
+      expr: |
+        (
+          container_memory_working_set_bytes{namespace="qualgen-android", container="android-agent"}
+          /
+          container_spec_memory_limit_bytes{namespace="qualgen-android", container="android-agent"}
+        ) > 0.85
+      for: 5m
+      labels:
+        severity: warning
+        service: android-automation-agent
+      annotations:
+        summary: "Android Agent pod {{ $labels.pod }} has high memory usage"
+        description: "Pod {{ $labels.pod }} memory usage is {{ $value | humanizePercentage }}"
+    
+    - alert: AndroidTaskQueueBacklog
+      expr: android_tasks_queue_length > 20
+      for: 2m
+      labels:
+        severity: warning
+        service: android-automation-agent
+      annotations:
+        summary: "Android task queue has significant backlog"
+        description: "Task queue length is {{ $value }}, consider scaling up"
+    
+    - alert: AndroidTaskFailureRateHigh
+      expr: |
+        (
+          rate(android_tasks_failed_total[5m])
+          /
+          rate(android_tasks_total[5m])
+        ) > 0.1
+      for: 3m
+      labels:
+        severity: critical
+        service: android-automation-agent
+      annotations:
+        summary: "High Android task failure rate"
+        description: "Task failure rate is {{ $value | humanizePercentage }} over the last 5 minutes"
+    
+    - alert: AndroidDeviceConnectionLoss
+      expr: android_connected_devices < 1
+      for: 1m
+      labels:
+        severity: critical
+        service: android-automation-agent
+      annotations:
+        summary: "No Android devices connected"
+        description: "Android agent has no connected devices for testing"
+    
+    - alert: AndroidAgentDown
+      expr: up{job="android-agent-service"} == 0
+      for: 1m
+      labels:
+        severity: critical
+        service: android-automation-agent
+      annotations:
+        summary: "Android Agent is down"
+        description: "Android automation agent service is not responding"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-custom-rules
+  namespace: monitoring
+data:
+  android-metrics.yml: |
+    groups:
+    - name: android-custom-metrics
+      rules:
+      - record: android:task_completion_rate_5m
+        expr: |
+          rate(android_tasks_completed_total[5m])
+      
+      - record: android:task_failure_rate_5m
+        expr: |
+          rate(android_tasks_failed_total[5m])
+      
+      - record: android:task_success_rate_5m
+        expr: |
+          android:task_completion_rate_5m / (android:task_completion_rate_5m + android:task_failure_rate_5m)
+      
+      - record: android:average_task_duration_5m
+        expr: |
+          rate(android_task_duration_seconds_sum[5m]) / rate(android_task_duration_seconds_count[5m])
+      
+      - record: android:device_utilization
+        expr: |
+          android_active_tasks / android_connected_devices
+
+---
+apiVersion: v2beta2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: android-agent-custom-hpa
+  namespace: qualgen-android
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: android-automation-agent
+  minReplicas: 2
+  maxReplicas: 50
+  metrics:
+  # Standard resource metrics
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  
+  # Custom application metrics
+  - type: Pods
+    pods:
+      metric:
+        name: android_tasks_queue_length
+      target:
+        type: AverageValue
+        averageValue: "5"
+  
+  - type: Pods
+    pods:
+      metric:
+        name: android_task_completion_rate_5m
+      target:
+        type: AverageValue
+        averageValue: "2"
+  
+  - type: Object
+    object:
+      metric:
+        name: android_device_utilization
+      describedObject:
+        apiVersion: v1
+        kind: Service
+        name: android-agent-service
+      target:
+        type: Value
+        value: "0.8"
+  
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300  # 5 minutes
+      policies:
+      - type: Percent
+        value: 25  # Scale down by 25% at most
+        periodSeconds: 60
+      - type: Pods
+        value: 2  # Or remove 2 pods at most
+        periodSeconds: 60
+      selectPolicy: Min  # Use the more conservative policy
+    
+    scaleUp:
+      stabilizationWindowSeconds: 60   # 1 minute
+      policies:
+      - type: Percent
+        value: 50  # Scale up by 50% at most
+        periodSeconds: 30
+      - type: Pods
+        value: 5   # Or add 5 pods at most
+        periodSeconds: 30
+      selectPolicy: Max  # Use the more aggressive policy
+  
+  # Advanced HPA features
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: android-automation-agent 

@@ -1,0 +1,164 @@
+{
+  "evaluation_id": "eval_20241201_143052",
+  "timestamp": "2024-12-01T14:30:52.123Z",
+  "configuration": {
+    "total_episodes": 50,
+    "timeout_seconds": 300,
+    "parallel_workers": 3,
+    "task_type_filter": null,
+    "difficulty_filter": null
+  },
+  "summary": {
+    "total_episodes": 50,
+    "successful_episodes": 46,
+    "failed_episodes": 4,
+    "success_rate": 91.2,
+    "total_duration_seconds": 2847.3,
+    "average_duration_seconds": 89.4,
+    "median_duration_seconds": 78.3,
+    "p95_duration_seconds": 156.8,
+    "p99_duration_seconds": 178.4,
+    "episodes_per_minute": 1.1
+  },
+  "task_type_breakdown": {
+    "app_launch": {
+      "total": 8,
+      "successful": 8,
+      "success_rate": 100.0
+    },
+    "ui_interaction": {
+      "total": 12,
+      "successful": 11,
+      "success_rate": 91.7
+    },
+    "text_input": {
+      "total": 6,
+      "successful": 6,
+      "success_rate": 100.0
+    },
+    "navigation": {
+      "total": 10,
+      "successful": 9,
+      "success_rate": 90.0
+    },
+    "form_completion": {
+      "total": 7,
+      "successful": 6,
+      "success_rate": 85.7
+    },
+    "search_task": {
+      "total": 4,
+      "successful": 3,
+      "success_rate": 75.0
+    },
+    "media_interaction": {
+      "total": 2,
+      "successful": 2,
+      "success_rate": 100.0
+    },
+    "settings_modification": {
+      "total": 1,
+      "successful": 1,
+      "success_rate": 100.0
+    }
+  },
+  "error_analysis": {
+    "Element not found after timeout": 3,
+    "ADB connection temporarily lost": 1
+  },
+  "flakiness_report": [
+    {
+      "task": "Complex form submission",
+      "success_rate": 0.714,
+      "runs": 7
+    },
+    {
+      "task": "Multi-step navigation flow", 
+      "success_rate": 0.8,
+      "runs": 5
+    }
+  ],
+  "performance_insights": {
+    "fastest_episode": 23.1,
+    "slowest_episode": 189.7,
+    "duration_std_dev": 34.2,
+    "success_rate_trend": "stable"
+  },
+  "detailed_results": [
+    {
+      "episode_id": 1,
+      "task": {
+        "name": "Launch Calculator App",
+        "type": "app_launch",
+        "difficulty": "easy",
+        "params": {
+          "package_name": "com.google.android.calculator",
+          "timeout": 30
+        }
+      },
+      "success": true,
+      "duration": 23.1,
+      "error": null,
+      "metrics": {
+        "actions_taken": 3,
+        "screenshots_captured": 4,
+        "adb_commands": 2
+      },
+      "artifacts": [
+        "screenshots/episode_1_start.png",
+        "screenshots/episode_1_end.png"
+      ]
+    },
+    {
+      "episode_id": 2,
+      "task": {
+        "name": "UI Navigation Test",
+        "type": "ui_interaction",
+        "difficulty": "medium",
+        "params": {
+          "actions": ["tap", "swipe", "scroll"],
+          "elements": 5,
+          "timeout": 60
+        }
+      },
+      "success": true,
+      "duration": 67.8,
+      "error": null,
+      "metrics": {
+        "actions_taken": 8,
+        "screenshots_captured": 12,
+        "adb_commands": 15
+      },
+      "artifacts": [
+        "screenshots/episode_2_start.png",
+        "screenshots/episode_2_mid.png",
+        "screenshots/episode_2_end.png"
+      ]
+    },
+    {
+      "episode_id": 3,
+      "task": {
+        "name": "Form Completion",
+        "type": "form_completion",
+        "difficulty": "medium",
+        "params": {
+          "fields": ["name", "email", "phone"],
+          "validation": true,
+          "timeout": 90
+        }
+      },
+      "success": false,
+      "duration": 90.0,
+      "error": "Element not found after timeout",
+      "metrics": {
+        "actions_taken": 5,
+        "screenshots_captured": 8,
+        "adb_commands": 12
+      },
+      "artifacts": [
+        "screenshots/episode_3_start.png",
+        "screenshots/episode_3_error.png"
+      ]
+    }
+  ]
+} 
